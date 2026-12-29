@@ -1,0 +1,307 @@
+<style>
+  .elastic-band-embed {
+    position: relative;
+    width: 100%;
+    min-height: 100vh;
+    overflow: hidden;
+    background: #0F1310;
+  }
+
+  .elastic-band-embed svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+
+  .elastic-ctrl-bar {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(15, 19, 16, 0.86);
+    border: 1px solid rgba(215, 211, 208, 0.18);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: #D7D3D0;
+    user-select: none;
+  }
+
+  .elastic-ctrl-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .elastic-ctrl-item input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 68px;
+    height: 3px;
+    background: rgba(215, 211, 208, 0.25);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+
+  .elastic-ctrl-item input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #EB5E22;
+    cursor: pointer;
+  }
+
+  .elastic-ctrl-item input[type="range"]::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border: none;
+    border-radius: 50%;
+    background: #EB5E22;
+    cursor: pointer;
+  }
+</style>
+
+<div class="elastic-band-embed">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" class="elastic-svg"></svg>
+
+  <div class="elastic-ctrl-bar">
+    <label class="elastic-ctrl-item">
+      <span>TENSION</span>
+      <input type="range" data-ctrl="tension" min="0.2" max="1.8" step="0.05" value="1">
+    </label>
+    <label class="elastic-ctrl-item">
+      <span>SNAP</span>
+      <input type="range" data-ctrl="snap" min="0.2" max="2.0" step="0.05" value="1">
+    </label>
+    <label class="elastic-ctrl-item">
+      <span>SPEED</span>
+      <input type="range" data-ctrl="speed" min="0" max="2.5" step="0.05" value="1">
+    </label>
+  </div>
+</div>
+
+<script>
+  (() => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const containers = document.querySelectorAll('.elastic-band-embed');
+
+    // Exact 5-color Swiss/Industrial palette sampled from reference swatch
+    const palette = {
+      voidBlack: '#0F1310',
+      charcoal: '#2E3031',
+      slateGray: '#7E8180',
+      warmAlabaster: '#D7D3D0',
+      signalOrange: '#EB5E22'
+    };
+
+    containers.forEach((container, idx) => {
+      if (container.dataset.elasticInitialized) return;
+      container.dataset.elasticInitialized = 'true';
+
+      const svg = container.querySelector('.elastic-svg');
+      const uid = `el-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+
+      const tensionInput = container.querySelector('[data-ctrl="tension"]');
+      const snapInput = container.querySelector('[data-ctrl="snap"]');
+      const speedInput = container.querySelector('[data-ctrl="speed"]');
+
+      const state = {
+        tension: 1,
+        snap: 1,
+        speed: 1,
+        time: 0,
+        mx: -9999,
+        my: -9999
+      };
+
+      const defs = document.createElementNS(ns, 'defs');
+      const shadowFilter = document.createElementNS(ns, 'filter');
+      shadowFilter.id = `${uid}-shadow`;
+      shadowFilter.setAttribute('x', '-10%');
+      shadowFilter.setAttribute('y', '-25%');
+      shadowFilter.setAttribute('width', '120%');
+      shadowFilter.setAttribute('height', '150%');
+      shadowFilter.innerHTML = `<feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#050706" flood-opacity="0.45" />`;
+      defs.appendChild(shadowFilter);
+      svg.appendChild(defs);
+
+      // 7 horizontal elastic rubber bands scrolling continuously in alternating directions
+      const bandConfigs = [
+        { y: 115, thick: 48, fill: palette.charcoal, dir: 1, rate: 1.4, phase: 0.2, dash: '140 28' },
+        { y: 235, thick: 64, fill: palette.slateGray, dir: -1, rate: 1.85, phase: 1.3, dash: '220 36' },
+        { y: 365, thick: 34, fill: palette.signalOrange, dir: 1, rate: 2.35, phase: 2.5, dash: '95 22' },
+        { y: 495, thick: 76, fill: palette.warmAlabaster, dir: -1, rate: 1.55, phase: 0.9, dash: '260 40' },
+        { y: 630, thick: 44, fill: palette.charcoal, dir: 1, rate: 2.05, phase: 3.4, dash: '160 30' },
+        { y: 750, thick: 56, fill: palette.signalOrange, dir: -1, rate: 1.75, phase: 2.1, dash: '180 26' },
+        { y: 855, thick: 40, fill: palette.slateGray, dir: 1, rate: 1.3, phase: 4.1, dash: '120 24' }
+      ];
+
+      const numNodes = 17;
+      const xStart = -240;
+      const xEnd = 1840;
+      const span = xEnd - xStart;
+
+      const bands = bandConfigs.map((cfg) => {
+        const group = document.createElementNS(ns, 'g');
+        group.setAttribute('filter', `url(#${uid}-shadow)`);
+
+        const bodyPath = document.createElementNS(ns, 'path');
+        bodyPath.setAttribute('fill', cfg.fill);
+
+        // Inner rubber tension seam that scrolls horizontally along the band
+        const seamPath = document.createElementNS(ns, 'path');
+        seamPath.setAttribute('fill', 'none');
+        seamPath.setAttribute('stroke', cfg.fill === palette.warmAlabaster ? palette.charcoal : palette.voidBlack);
+        seamPath.setAttribute('stroke-opacity', '0.32');
+        seamPath.setAttribute('stroke-width', '2.5');
+        seamPath.setAttribute('stroke-linecap', 'round');
+        seamPath.setAttribute('stroke-dasharray', cfg.dash);
+
+        group.appendChild(bodyPath);
+        group.appendChild(seamPath);
+        svg.appendChild(group);
+
+        const nodes = Array.from({ length: numNodes }, (_, i) => ({
+          baseX: xStart + (i / (numNodes - 1)) * span,
+          baseY: cfg.y,
+          x: xStart + (i / (numNodes - 1)) * span,
+          y: cfg.y,
+          vx: 0,
+          vy: 0
+        }));
+
+        return { cfg, bodyPath, seamPath, nodes, scrollOffset: 0 };
+      });
+
+      tensionInput.addEventListener('input', (e) => {
+        state.tension = Number(e.target.value);
+      });
+
+      snapInput.addEventListener('input', (e) => {
+        state.snap = Number(e.target.value);
+      });
+
+      speedInput.addEventListener('input', (e) => {
+        state.speed = Number(e.target.value);
+      });
+
+      container.addEventListener('pointermove', (e) => {
+        const rect = container.getBoundingClientRect();
+        state.mx = ((e.clientX - rect.left) / rect.width) * 1600;
+        state.my = ((e.clientY - rect.top) / rect.height) * 900;
+      }, { passive: true });
+
+      container.addEventListener('pointerleave', () => {
+        state.mx = -9999;
+        state.my = -9999;
+      });
+
+      const buildSpline = (pts) => {
+        let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} `;
+        const t = 0.28;
+        const limit = pts.length - 1;
+        Array.from({ length: limit }, (_, i) => i).forEach((i) => {
+          const p0 = pts[i === 0 ? i : i - 1];
+          const p1 = pts[i];
+          const p2 = pts[i + 1];
+          const p3 = pts[i + 2 === pts.length ? i + 1 : i + 2];
+
+          const cp1x = p1.x + (p2.x - p0.x) * t;
+          const cp1y = p1.y + (p2.y - p0.y) * t;
+          const cp2x = p2.x - (p3.x - p1.x) * t;
+          const cp2y = p2.y - (p3.y - p1.y) * t;
+
+          d += `C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)} `;
+        });
+        return d;
+      };
+
+      const animate = () => {
+        state.time += 0.024 * state.speed;
+        const t = state.time;
+
+        // Hooke's law spring stiffness & damping for authentic elastic rubber recoil
+        const stiffness = 0.065 * state.snap;
+        const damping = 0.84;
+
+        bands.forEach((band) => {
+          const c = band.cfg;
+          band.scrollOffset += c.dir * c.rate * 2.4 * state.speed;
+
+          const topPts = [];
+          const botPts = [];
+          const midPts = [];
+
+          band.nodes.forEach((node, i) => {
+            const u = i / (numNodes - 1);
+
+            // Traveling elastic longitudinal stretch + transverse snap wave
+            const wavePhase = u * Math.PI * 4 - t * c.dir * c.rate * 1.4 + c.phase;
+            const surge = Math.sin(wavePhase) * 26 * state.tension;
+            const recoil = Math.sin(wavePhase * 2) * 9 * state.tension;
+            const bunchX = Math.cos(wavePhase) * 34 * state.tension;
+
+            const restX = node.baseX + bunchX;
+            const restY = node.baseY + surge + recoil;
+
+            // Spring-damper physics pulling each rubber node back to its traveling wave position
+            let fx = (restX - node.x) * stiffness;
+            let fy = (restY - node.y) * stiffness;
+
+            // Pointer plucking / stretching the rubber band on contact
+            if (state.mx > -5000) {
+              const dx = node.x - state.mx;
+              const dy = node.y - state.my;
+              const dist = Math.hypot(dx, dy);
+              if (220 > dist && dist > 0.1) {
+                const pull = Math.pow(1 - dist / 220, 2) * 14 * state.tension;
+                fx += (dx / dist) * (pull * 0.45);
+                fy += (dy / dist) * pull;
+              }
+            }
+
+            node.vx = (node.vx + fx) * damping;
+            node.vy = (node.vy + fy) * damping;
+            node.x += node.vx;
+            node.y += node.vy;
+
+            // Rubber conservation of volume: when stretched vertically or horizontally, band thins slightly
+            const stretchFactor = 1 - Math.min(0.32, Math.abs(node.vy) * 0.015 + Math.abs(Math.cos(wavePhase)) * 0.16 * state.tension);
+            const halfThick = (c.thick * 0.5) * stretchFactor;
+
+            topPts.push({ x: node.x, y: node.y - halfThick });
+            botPts.push({ x: node.x, y: node.y + halfThick });
+            midPts.push({ x: node.x, y: node.y });
+          });
+
+          const topCurve = buildSpline(topPts);
+          const revBotPts = botPts.slice().reverse();
+          const botCurve = buildSpline(revBotPts).replace(/^M [^ ]+ [^ ]+/, `L ${revBotPts[0].x.toFixed(1)} ${revBotPts[0].y.toFixed(1)}`);
+          const centerCurve = buildSpline(midPts);
+
+          band.bodyPath.setAttribute('d', `${topCurve} ${botCurve} Z`);
+          band.seamPath.setAttribute('d', centerCurve);
+          band.seamPath.setAttribute('stroke-dashoffset', band.scrollOffset.toFixed(1));
+        });
+
+        requestAnimationFrame(animate);
+      };
+
+      animate();
+    });
+  })();
+</script>
